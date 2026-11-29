@@ -231,7 +231,7 @@ export async function shrinkImage(file, max = 1600) {
     c.width = Math.round(bmp.width * scale);
     c.height = Math.round(bmp.height * scale);
     c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.72));
     return blob || file;
   } catch {
     return file; // e.g. HEIC on browsers that can't decode it
@@ -298,7 +298,7 @@ export async function isFreshPhoto(file, maxMinutes = 5) {
   return ageMin <= maxMinutes && ageMin >= -maxMinutes;
 }
 // shrink + stamp the date, time and employee name on the photo
-export async function stampPhoto(file, label, max = 1600) {
+export async function stampPhoto(file, label, max = 1100) {
   try {
     const bmp = await createImageBitmap(file);
     const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
@@ -318,7 +318,7 @@ export async function stampPhoto(file, label, max = 1600) {
     g.textBaseline = "middle";
     g.textAlign = "right";
     g.fillText("📷 " + text, c.width - fs * 0.6, c.height - h / 2);
-    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.72));
     return blob || file;
   } catch {
     return file;

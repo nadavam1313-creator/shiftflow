@@ -176,6 +176,8 @@ export function ManagerDashboard({ profile }) {
 
 // managers: look at the photos of every task done and approve (points count) or reject (no points)
 function PhotoReview({ me, myEmail }) {
+  const [rejecting, setRejecting] = useState(null); // the mark being rejected (asks for a reason)
+  const [shown, setShown] = useState(6); // a few at a time: every photo is a download
   const [lightbox, setLightbox] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const { loading, error, data, reload, setData } = useLoad(async () => {
@@ -191,7 +193,6 @@ function PhotoReview({ me, myEmail }) {
   if (loading) return html`<${Spinner} />`;
   if (error) return html`<${ErrorBox} error=${error} retry=${reload} />`;
   const { comps, tasks, zones, names } = data;
-  const [rejecting, setRejecting] = useState(null); // the mark being rejected (asks for a reason)
   const [reason, setReason] = useState("");
   const REASONS = ["התמונה לא ברורה — לא רואים שהמשימה בוצעה", "המשימה לא בוצעה כמו שצריך", "התמונה לא מהמקום הנכון / לא קשורה למשימה", "כפילות — המשימה כבר בוצעה"];
   const decide = async (c, verdict, note = null) => {
@@ -208,7 +209,7 @@ function PhotoReview({ me, myEmail }) {
     <div class="row between"><b>📷 תמונות לאישור (${comps.length})</b><button class="link small" onClick=${reload}>רענן</button></div>
     <p class="small muted">כל משימה שצולמה מחכה כאן. אשרו — העובד מקבל את הנקודות. דחו — לא מקבל, ויכול לצלם שוב.</p>
     ${comps.length === 0 && html`<p class="small mt">✓ אין משימות שמחכות לאישור</p>`}
-    ${comps.map((c) => {
+    ${comps.slice(0, shown).map((c) => {
       const t = tasks[c.task_id] || {}; const z = zones[c.zone_id] || {};
       const phs = (c.photo_urls?.length ? c.photo_urls : c.photo_url ? [c.photo_url] : []).map(safeUrl).filter(Boolean);
       return html`<div class="review-item">
@@ -222,6 +223,7 @@ function PhotoReview({ me, myEmail }) {
         </div>
       </div>`;
     })}
+    ${comps.length > shown && html`<button class="btn wide mt" onClick=${() => setShown(shown + 6)}>הצג עוד (${comps.length - shown} נוספות)</button>`}
     ${lightbox && html`<div class="lightbox" onClick=${() => setLightbox(null)}><img src=${lightbox} /></div>`}
     ${rejecting && html`<${Modal} title="למה המשימה נדחתה?" onClose=${() => setRejecting(null)}>
       <p class="small muted">${tasks[rejecting.task_id]?.title || ""} · ${names[rejecting.completed_by] || rejecting.completed_by}</p>
@@ -236,6 +238,7 @@ function PhotoReview({ me, myEmail }) {
 function CompletionsBoard({ date, cats = CATEGORIES, canReview = false, me = "" }) {
   const [openZone, setOpenZone] = useState(null);
   const [lightbox, setLightbox] = useState(null);
+  const [showShots, setShowShots] = useState(false); // photos load only on demand (saves data and keeps the page fast)
   const { loading, error, data, reload, setData } = useLoad(async () => {
     const dayIdx = parseKey(date).getDay();
     const [allZones, allTasks, allComps, people, sched] = await Promise.all([
@@ -293,8 +296,8 @@ function CompletionsBoard({ date, cats = CATEGORIES, canReview = false, me = "" 
         .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
       const taskName = (id) => tasks.find((t) => t.id === id)?.title || "";
       return html`<div class="card">
-        <b>📷 תמונות מהיום (${shots.length})</b>
-        ${shots.length === 0
+        <div class="row between"><b>📷 תמונות מהיום (${shots.length})</b>${shots.length > 0 && html`<button class="btn sm" onClick=${() => setShowShots(!showShots)}>${showShots ? "הסתר" : "הצג תמונות"}</button>`}</div>
+        ${!showShots && shots.length > 0 ? null : shots.length === 0
           ? html`<p class="small muted mt">לא צולמו תמונות ביום הזה. תמונה נשמרת רק כשעובד מצלם — במשימות שמסומנות "חובה צילום" הוא חייב.</p>`
           : html`<div class="gallery mt">${shots.map((c) => html`<button class="plain shot" onClick=${() => setLightbox(safeUrl(c.photo_url))}>
               <img src=${safeUrl(c.photo_url)} loading="lazy" />
