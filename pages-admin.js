@@ -156,7 +156,9 @@ export function ManagerDashboard({ profile }) {
   const [date, setDate] = useState(todayIL());
   const mgr = isManagerRole(profile.role);
   // managers see everything; a shift lead sees only the categories they supervise
-  const cats = mgr ? CATEGORIES : (profile.supervise_categories || []);
+  const reviewer = mgr || !!profile.can_review_photos; // may approve/reject employees' photos
+  const sup = profile.supervise_categories || [];
+  const cats = mgr ? CATEGORIES : sup.length ? sup : reviewer ? CATEGORIES : [];
   if (!cats.length) return html`<${NoAccess} />`;
   return html`<div class="stack">
     <div><h2>לוח אחמ"ש${mgr ? "" : " — " + cats.join(", ")}</h2><p class="muted">מי ביצע כל משימה, מתי, ועם איזו תמונה</p></div>
@@ -167,13 +169,13 @@ export function ManagerDashboard({ profile }) {
       </div>` : html`<div class="grow"></div>`}
       <input type="date" class="date-in" value=${date} onInput=${(e) => e.target.value && setDate(e.target.value)} />
     </div>
-    ${mgr && tab === "tasks" && html`<${PhotoReview} me=${profile.full_name || profile.email} />`}
+    ${reviewer && tab === "tasks" && html`<${PhotoReview} me=${profile.full_name || profile.email} myEmail=${mgr ? null : profile.email} />`}
     ${tab === "tasks" || !mgr ? html`<${CompletionsBoard} date=${date} cats=${cats} canReview=${mgr} me=${profile.email} />` : html`<${ActivityLog} date=${date} />`}
   </div>`;
 }
 
 // managers: look at the photos of every task done and approve (points count) or reject (no points)
-function PhotoReview({ me }) {
+function PhotoReview({ me, myEmail }) {
   const [lightbox, setLightbox] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const { loading, error, data, reload, setData } = useLoad(async () => {
@@ -184,7 +186,7 @@ function PhotoReview({ me }) {
       q(sb.from("zones").select("id,name,category")),
       q(sb.from("profiles").select("email,full_name")),
     ]);
-    return { comps, tasks: Object.fromEntries(tasks.map((t) => [t.id, t])), zones: Object.fromEntries(zones.map((z) => [z.id, z])), names: Object.fromEntries(people.map((p) => [p.email, p.full_name])) };
+    return { comps: myEmail ? comps.filter((c) => c.completed_by !== myEmail) : comps, tasks: Object.fromEntries(tasks.map((t) => [t.id, t])), zones: Object.fromEntries(zones.map((z) => [z.id, z])), names: Object.fromEntries(people.map((p) => [p.email, p.full_name])) };
   }, []);
   if (loading) return html`<${Spinner} />`;
   if (error) return html`<${ErrorBox} error=${error} retry=${reload} />`;
@@ -195,7 +197,8 @@ function PhotoReview({ me }) {
   const decide = async (c, verdict, note = null) => {
     setBusyId(c.id);
     try {
-      await q(sb.from("task_completions").update({ photo_review: verdict, photo_reviewed_by: me, review_note: note }).eq("id", c.id).select());
+      const { error: rpcErr } = await sb.rpc("review_photo", { p_id: c.id, p_verdict: verdict, p_note: note });
+      if (rpcErr) throw rpcErr;
       setRejecting(null); setReason("");
       setData((d) => ({ ...d, comps: d.comps.filter((x) => x.id !== c.id) }));
       toast(verdict === "approved" ? "אושר — הנקודות נספרו ✓" : "נדחה — העובד לא מקבל נקודות על המשימה");
@@ -429,7 +432,7 @@ function UsersAdmin({ profile }) {
       <div class="grow">
         <b>${p.full_name}</b> <span class=${"pill " + (isManagerRole(p.role) ? "ok" : "")}>${ROLE_LABELS[p.role]}</span>
         <p class="small muted" dir="ltr">${p.email}</p>
-        <p class="small muted">${isManagerRole(p.role) ? "רואה את כל האזורים" : `${(p.allowed_zones || []).length} אזורים`}${(p.supervise_categories || []).length && !isManagerRole(p.role) ? ` · אחמ"ש ${p.supervise_categories.join(", ")}` : ""}${p.schedule_exempt && !isManagerRole(p.role) ? " · ללא סידור קבוע" : ""}${p.morning_allowed && !isManagerRole(p.role) ? " · ☀️ עובדת בוקר" : ""} · כניסה אחרונה: ${p.last_seen ? formatDateTime(p.last_seen) : "—"}</p>
+        <p class="small muted">${isManagerRole(p.role) ? "רואה את כל האזורים" : `${(p.allowed_zones || []).length} אזורים`}${(p.supervise_categories || []).length && !isManagerRole(p.role) ? ` · אחמ"ש ${p.supervise_categories.join(", ")}` : ""}${p.schedule_exempt && !isManagerRole(p.role) ? " · ללא סידור קבוע" : ""}${p.morning_allowed && !isManagerRole(p.role) ? " · ☀️ עובדת בוקר" : ""}${p.can_review_photos && !isManagerRole(p.role) ? " · 📷 מאשרת תמונות" : ""} · כניסה אחרונה: ${p.last_seen ? formatDateTime(p.last_seen) : "—"}</p>
       </div>
       <button class="btn sm" onClick=${() => setEditing(p)}>עריכה</button>
     </div>`)}
@@ -474,12 +477,13 @@ function PersonEditor({ person, zones, me, onClose, onSaved }) {
   const [sup, setSup] = useState(person.supervise_categories || []);
   const [exempt, setExempt] = useState(!!person.schedule_exempt);
   const [mornings, setMornings] = useState(!!person.morning_allowed);
+  const [reviewPhotos, setReviewPhotos] = useState(!!person.can_review_photos);
   const [busy, setBusy] = useState(false);
   const locked = person.role === "admin" && me.role !== "admin";
   const save = async () => {
     setBusy(true);
     try {
-      const rows = await q(sb.from("profiles").update({ full_name: name.trim(), role, allowed_zones: allowed, supervise_categories: isManagerRole(role) ? [] : sup, schedule_exempt: isManagerRole(role) ? false : exempt, morning_allowed: isManagerRole(role) ? false : mornings }).eq("id", person.id).select());
+      const rows = await q(sb.from("profiles").update({ full_name: name.trim(), role, allowed_zones: allowed, supervise_categories: isManagerRole(role) ? [] : sup, schedule_exempt: isManagerRole(role) ? false : exempt, morning_allowed: isManagerRole(role) ? false : mornings, can_review_photos: isManagerRole(role) ? false : reviewPhotos }).eq("id", person.id).select());
       if (!rows.length) throw new Error("אין הרשאה לערוך את המשתמש הזה");
       toast("נשמר ✓");
       onSaved();
@@ -494,6 +498,8 @@ function PersonEditor({ person, zones, me, onClose, onSaved }) {
           עובד/ת בוקר — יכול/ה להגיש גם משמרות בוקר בראשון–חמישי (שסגורות לשאר העובדים)</label>
         <label class="check mt"><input type="checkbox" checked=${exempt} onChange=${(e) => setExempt(e.target.checked)} />
           עובד ללא סידור קבוע — מגיע כמעט כל יום, הסימונים שלו לא דורשים אישור (שיתוף מיקום עדיין חובה)</label>
+        <label class="check mt"><input type="checkbox" checked=${reviewPhotos} onChange=${(e) => setReviewPhotos(e.target.checked)} />
+          📷 מאשר/ת תמונות — יכול/ה לאשר או לדחות תמונות של עובדים על משימות (בכל המקומות, לא את שלו/ה)</label>
         <p class="small muted mt">אחמ"ש — רואה מי ביצע כל משימה ואת התמונות ב:</p>
         <div class="chips">${CATEGORIES.map((c) => html`<label class=${"chip pick-chip " + (sup.includes(c) ? "sel" : "")}>
           <input type="checkbox" hidden checked=${sup.includes(c)} onChange=${() => setSup(sup.includes(c) ? sup.filter((x) => x !== c) : [...sup, c])} />${c}</label>`)}</div>`}
