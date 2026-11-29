@@ -95,8 +95,11 @@ export function ZoneTasks({ profile, zoneId }) {
   const doneCount = tasks.filter((t) => doneIds.has(t.id)).length;
   const phaseTasks = tasks.filter((t) => t.shift_phases.includes(activePhase));
   // a task is done once an hour, by one employee: a mark of it (in any part of the shift) in the last 60 minutes locks it
+  // restrooms may repeat every hour; every other task only once every 3 hours (also enforced on the server)
+  const gapMin = zone?.name?.includes("שירותים") ? 60 : 180;
+  const gapLabel = gapMin === 60 ? "שעה" : "3 שעות";
   const recentDone = (taskId, exceptId) => comps
-    .filter((c) => c.task_id === taskId && c.id !== exceptId && c.status === "done" && !c.void_reason && Date.now() - new Date(c.updated_at).getTime() < 60 * 60000)
+    .filter((c) => c.task_id === taskId && c.id !== exceptId && c.status === "done" && !c.void_reason && Date.now() - new Date(c.updated_at).getTime() < gapMin * 60000)
     .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1))[0];
 
   const update = async (task, updates) => {
@@ -111,7 +114,7 @@ export function ZoneTasks({ profile, zoneId }) {
     }
     const recent = updates.status === "done" && existing?.status !== "done" && recentDone(task.id, existing?.id);
     if (recent && !mgr) {
-      toast(`המשימה כבר סומנה כבוצעה ב-${formatTime(recent.updated_at)} — אפשר לבצע אותה שוב רק שעה אחרי`, "bad");
+      toast(`המשימה כבר סומנה כבוצעה ב-${formatTime(recent.updated_at)} — אפשר לבצע אותה שוב רק ${gapLabel} אחרי`, "bad");
       return false;
     }
     if (existing && existing.completed_by !== profile.email && !mgr) {
@@ -156,7 +159,7 @@ export function ZoneTasks({ profile, zoneId }) {
           const c = compFor(t.id);
           const lockedByOther = !!c && c.completed_by !== profile.email && !mgr;
           const recent = !mgr && c?.status !== "done" && recentDone(t.id, c?.id);
-          const hourLock = recent ? `✓ בוצעה ב-${formatTime(recent.updated_at)}${recent.completed_by !== profile.email ? " ע״י עובד אחר" : ""} · אפשר לבצע שוב אחרי ${formatTime(new Date(new Date(recent.updated_at).getTime() + 60 * 60000).toISOString())}` : null;
+          const hourLock = recent ? `✓ בוצעה ב-${formatTime(recent.updated_at)}${recent.completed_by !== profile.email ? " ע״י עובד אחר" : ""} · אפשר לבצע שוב אחרי ${formatTime(new Date(new Date(recent.updated_at).getTime() + gapMin * 60000).toISOString())}` : null;
           return html`<${TaskItem} key=${t.id + activePhase} task=${t} completion=${c} lockedByOther=${lockedByOther} hourLock=${hourLock} paused=${isPaused(profile)} who=${profile.full_name || profile.email} onUpdate=${(u) => update(t, u)} />`;
         })}
   </div>`;
