@@ -374,3 +374,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--black-2); box-sh
 .review-item { border-top: 1px solid var(--line); padding: 10px 0; }
 .review-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin-top: 8px; }
 .review-photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; cursor: zoom-in; }
+
+/* work stations */
+.station-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.station-opt { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.station-opt.on { background: #111; color: #fff; border-color: #111; }
+.chip.st { background: #fff4e5; border-color: #f2c98a; color: #6b3d00; }
+.ed-stations { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); }
+.sched-stations { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(0,0,0,.12); }
+.sched-stations .me-name { font-weight: 800; text-decoration: underline; }

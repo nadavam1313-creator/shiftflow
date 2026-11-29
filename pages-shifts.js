@@ -3,6 +3,7 @@ import {
   html, useState, useEffect, useRef, sb, q, toast, Spinner, ErrorBox, useLoad, isManagerRole, NoAccess, WeekToggle, isPaused, LAUNCH_LABEL,
   DAYS, DAY_SHIFTS, SHIFT_LABELS, SHIFT_HOURS, ALL_SLOTS, currentWeekSunday, nextWeekSunday, formatWeekRange,
   dayOfWeekIL, addDaysKey, formatShort, formatDateTime, WEEKDAY_MORNINGS, slotChecker, loadWeekSettings, morningState, EXTRA_ROLES, holidayFor, Modal,
+  STATIONS, stationKey, stationLabel,
 } from "./lib.js";
 
 const MIN_SHIFTS = 3;
@@ -189,11 +190,19 @@ export function PublishedSchedule({ profile }) {
   const listOf = (dayKey, k) => uniq(data?.[`${dayKey}_${k}`] || []);
   const mine = [];
   if (data) DAYS.forEach((d, i) => {
-    BOWLING_ROWS(d.key).forEach(([k, l]) => { if ((data[`${d.key}_${k}`] || []).some(isMe)) mine.push({ day: d.label, date: formatShort(addDaysKey(week, i)), place: "באולינג", what: l }); });
+    BOWLING_ROWS(d.key).forEach(([k, l]) => { if ((data[`${d.key}_${k}`] || []).some(isMe)) mine.push({ day: d.label, date: formatShort(addDaysKey(week, i)), place: "באולינג", what: [l, ...myStations(d.key, "bowling")].join(" · ") }); });
     [["walter", ""], ["walter_morning", "בוקר"], ["walter_evening", "ערב"]].forEach(([k, l]) => {
-      if ((data[`${d.key}_${k}`] || []).some(isMe)) mine.push({ day: d.label, date: formatShort(addDaysKey(week, i)), place: "וולטר פארק", what: l });
+      if ((data[`${d.key}_${k}`] || []).some(isMe)) mine.push({ day: d.label, date: formatShort(addDaysKey(week, i)), place: "וולטר פארק", what: [l, ...myStations(d.key, "walter")].filter(Boolean).join(" · ") });
     });
   });
+  const stationsIn = (dayKey, g) => STATIONS.map((st) => [st, uniq(data?.[stationKey(dayKey, g, st.key)] || [])]).filter(([, l]) => l.length);
+  const myStations = (dayKey, g) => STATIONS.filter((st) => (data?.[stationKey(dayKey, g, st.key)] || []).some(isMe)).map((st) => "🎯 " + st.label);
+  const StationsRow = ({ dayKey, g }) => {
+    const sts = stationsIn(dayKey, g);
+    if (!sts.length) return null;
+    return html`<div class="sched-stations"><span class="sched-label">🎯 עמדות</span>
+      <div class="chips">${sts.map(([st, l]) => html`<span class="chip st"><b>${st.label}:</b> ${l.map((n) => html`<span class=${isMe(n) ? "me-name" : ""}>${label(n)}</span>`).reduce((a, x, j) => (j ? [...a, ", ", x] : [x]), [])}</span>`)}</div></div>`;
+  };
   const Row = ({ dayKey, k, l }) => {
     const list = listOf(dayKey, k);
     if (!list.length) return null;
@@ -236,6 +245,7 @@ export function PublishedSchedule({ profile }) {
                 <div class="shift-head"><span>🍳 מטבח</span></div>
                 <div class="chips">${listOf(d.key, "kitchen").map((n) => html`<span class=${"chip " + (isMe(n) ? "me" : "")}>${label(n)}</span>`)}</div>
               </div>`}
+              <${StationsRow} dayKey=${d.key} g="bowling" />
             </div>`}
             ${(walter.length > 0 || wShifts.length > 0) && html`<div class="sched-place walter">
               <div class="sched-place-head"><img src="logo-walter.png" alt="" />וולטר פארק</div>
@@ -245,6 +255,7 @@ export function PublishedSchedule({ profile }) {
               </div>`)}
               ${walter.length > 0 && html`<div class="sched-row"><span class="sched-label">${wShifts.length ? "כל היום" : "עובדים"}</span>
                 <div class="chips">${walter.map((n) => html`<span class=${"chip " + (isMe(n) ? "me" : "")}>${label(n)}</span>`)}</div></div>`}
+              <${StationsRow} dayKey=${d.key} g="walter" />
             </div>`}
           </div>`;
         })}`}
@@ -494,7 +505,7 @@ export function ScheduleEditor({ profile }) {
       <button class="link small" disabled=${saving} onClick=${() => persist(false)}>הסתר מהעובדים</button></div>`}
     ${subs.length === 0 && html`<div class="note warn">⚠️ אין הגשות לשבוע זה — ניתן לשבץ עובדים ידנית.</div>`}
 
-    <p class="small muted">👆 לחצו על עובד כדי לבחור איפה לשבץ אותו — באולינג או וולטר פארק, בוקר או ערב.</p>
+    <p class="small muted">👆 לחצו על עובד כדי לבחור איפה לשבץ אותו — באולינג או וולטר פארק, בוקר או ערב — ואז באיזו עמדה (בר, קבלה, משחקייה, סדר).</p>
     ${DAYS.map((d, i) => {
       const dayKeys = placesFor(d.key, i).map((pl) => pl.key);
       // who submitted availability for this day (any shift), plus anyone already placed
@@ -502,6 +513,7 @@ export function ScheduleEditor({ profile }) {
       const placedToday = [...new Set(dayKeys.flatMap((k) => schedule[k] || []))];
       const people = [...new Set([...availToday, ...placedToday])];
       const placesOf = (who) => placesFor(d.key, i).filter((pl) => (schedule[pl.key] || []).includes(who));
+      const stationsOf = (who) => ["bowling", "walter"].flatMap((g) => STATIONS.filter((st) => (schedule[stationKey(d.key, g, st.key)] || []).includes(who)).map((st) => `🎯${st.label}`));
       const groups = [["bowling", "🎳 באולינג"], ["walter", "🐙 וולטר פארק"]];
       return html`<div class="card ed-day">
         <div class="ed-day-head"><b>${d.label}</b> <span class="muted small">${formatShort(addDaysKey(week, i))}</span>
@@ -517,7 +529,7 @@ export function ScheduleEditor({ profile }) {
             const pls = placesOf(who);
             return html`<button class=${"ed-person " + (pls.length ? "placed" : "")} onClick=${() => setPlacing({ i, who })}>
               <span class="ed-name">${label(who)}${note ? " 💬" : ""}</span>
-              <small>${pls.length ? pls.map((pl) => pl.short).join(" · ") : [am && "☀️ בוקר", pm && "🌙 ערב"].filter(Boolean).join(" ") || "לא הגיש"}</small>
+              <small>${pls.length ? [...pls.map((pl) => pl.short), ...stationsOf(who)].join(" · ") : [am && "☀️ בוקר", pm && "🌙 ערב"].filter(Boolean).join(" ") || "לא הגיש"}</small>
             </button>`;
           })}
           <button class="ed-person other" onClick=${() => { setAdding(`day_${i}`); setManual(""); }}><span class="ed-name">+ עובד אחר</span><small>שיבוץ ידני</small></button>
@@ -531,10 +543,13 @@ export function ScheduleEditor({ profile }) {
 
         ${groups.map(([g, title]) => {
           const pls = placesFor(d.key, i).filter((pl) => pl.group === g && (schedule[pl.key] || []).length);
-          if (!pls.length) return null;
+          const sts = STATIONS.filter((st) => (schedule[stationKey(d.key, g, st.key)] || []).length);
+          if (!pls.length && !sts.length) return null;
           return html`<div class=${"ed-place " + g}><b class="small">${title}</b>
             ${pls.map((pl) => html`<div class="sched-row"><span class="sched-label">${pl.label}</span>
               <div class="chips">${(schedule[pl.key] || []).map((n) => html`<span class="chip sel">${label(n)}<button title="הסר" onClick=${() => remove(pl.key, n)}>✕</button></span>`)}</div></div>`)}
+            ${sts.length > 0 && html`<div class="ed-stations">${sts.map((st) => { const k = stationKey(d.key, g, st.key); return html`<div class="sched-row"><span class="sched-label">${st.icon} ${st.label}</span>
+              <div class="chips">${(schedule[k] || []).map((n) => html`<span class="chip st">${label(n)}<button title="הסר" onClick=${() => remove(k, n)}>✕</button></span>`)}</div></div>`; })}</div>`}
           </div>`;
         })}
       </div>`;
@@ -557,6 +572,14 @@ export function ScheduleEditor({ profile }) {
               ${on ? "✓ " : ""}${pl.label}${availFor(pl) ? html` <small>זמין</small>` : ""}
             </button>`;
           })}</div>
+          ${placesFor(d.key, placing.i).some((pl) => pl.group === g && (schedule[pl.key] || []).includes(who)) && html`<div class="station-pick">
+            <span class="small"><b>🎯 עמדה:</b></span>
+            ${STATIONS.map((st) => {
+              const k = stationKey(d.key, g, st.key);
+              const on = (schedule[k] || []).includes(who);
+              return html`<button class=${"station-opt " + (on ? "on" : "")} onClick=${() => (on ? remove(k, who) : add(k, who))}>${st.icon} ${st.label}</button>`;
+            })}
+          </div>`}
         </div>`)}
         <button class="btn primary wide mt" onClick=${() => setPlacing(null)}>סיום</button>
       <//>`;

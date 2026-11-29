@@ -1,6 +1,6 @@
 // ShiftFlow — zones, tasks, history
 import {
-  html, useState, useMemo, sb, q, toast, Spinner, ErrorBox, useLoad, isManagerRole, CATEGORIES,
+  html, useState, useMemo, sb, q, toast, Spinner, ErrorBox, useLoad, isManagerRole, CATEGORIES, stationLabel,
   todayIL, formatTime, PHASES, Modal, NoAccess, safeUrl, isPaused, LAUNCH_LABEL, isFreshPhoto, stampPhoto, getLocation,
 } from "./lib.js";
 
@@ -73,12 +73,13 @@ export function ZoneTasks({ profile, zoneId }) {
   const today = todayIL();
   const [phase, setPhase] = useState(null);
   const { loading, error, data, reload, setData } = useLoad(async () => {
-    const [zone, tasks, comps] = await Promise.all([
+    const [zone, tasks, comps, station] = await Promise.all([
       q(sb.from("zones").select("*").eq("id", zoneId).maybeSingle()),
       q(sb.from("tasks").select("*").eq("zone_id", zoneId).order("sort_order")),
       q(sb.from("task_completions").select("*").eq("zone_id", zoneId).eq("shift_date", today)),
+      sb.rpc("station_info", { p_zone: zoneId }).then((r) => r.data || null, () => null),
     ]);
-    return { zone, tasks, comps };
+    return { zone, tasks, comps, station };
   }, [zoneId]);
 
   if (loading) return html`<${Spinner} />`;
@@ -87,7 +88,7 @@ export function ZoneTasks({ profile, zoneId }) {
   const mgr = isManagerRole(profile.role);
   if (!mgr && !(profile.allowed_zones || []).includes(zoneId)) return html`<${NoAccess} />`;
 
-  const { zone, tasks, comps } = data;
+  const { zone, tasks, comps, station } = data;
   const activePhase = phase || PHASES.find((p) => tasks.some((t) => t.shift_phases.includes(p))) || PHASES[0];
   // one completion per task per day per shift phase
   const compFor = (taskId) => comps.find((c) => c.task_id === taskId && c.shift_phase === activePhase);
@@ -102,8 +103,15 @@ export function ZoneTasks({ profile, zoneId }) {
     .filter((c) => c.task_id === taskId && c.id !== exceptId && c.status === "done" && !c.void_reason && Date.now() - new Date(c.updated_at).getTime() < gapMin * 60000)
     .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1))[0];
 
+  // station zones: at the opening and during the shift only whoever is placed on that station today may mark; end of shift is open to all
+  const END_PHASE = "סוף משמרת";
+  const stName = station ? stationLabel(station.station) : "";
+  const stationLocked = !!station && !station.allowed && activePhase !== END_PHASE;
+  const stationMsg = stationLocked ? `🎯 משימת עמדת ${stName} — היום רק ${station.names.join(", ")} ${station.names.length > 1 ? "יכולים" : "יכול/ה"} לבצע. בסוף המשמרת פתוח לכולם` : null;
+
   const update = async (task, updates) => {
     const existing = compFor(task.id);
+    if (stationLocked && updates.status === "done") { toast(stationMsg, "bad"); return false; }
     // 30-minute rule only for marking the same thing again (switching between "done" variants is allowed)
     if (updates.status === "done" && existing?.status === "done" && !updates.photo_url && (updates.notes ?? null) === (existing.notes ?? null)) {
       const mins = (Date.now() - new Date(existing.updated_at).getTime()) / 60000;
@@ -152,6 +160,8 @@ export function ZoneTasks({ profile, zoneId }) {
     </div>
     ${tasks.length > 0 && html`<div class="bar"><div style=${`width:${(doneCount / tasks.length) * 100}%`} class=${doneCount === tasks.length ? "full" : ""}></div></div>`}
     <div class="tabs">${PHASES.map((p) => html`<button class=${p === activePhase ? "on" : ""} onClick=${() => setPhase(p)}>${p}</button>`)}</div>
+    ${station && station.names.length > 0 && html`<div class=${"note small " + (stationLocked ? "warn" : "")}>🎯 <b>עמדת ${stName}</b> — משובצים היום: ${station.names.join(", ")}${station.mine ? " (את/ה)" : ""}.
+      משימות הפתיחה ובמהלך המשמרת — רק למי שמשובץ לעמדה. <b>סוף משמרת — פתוח לכולם.</b></div>`}
     ${phaseTasks.some((t) => t.requires_photo && (t.extra?.photo_count || 1) > 1) && html`<div class="note small">📸 <b>משימות עם כמה תמונות:</b> צריך לצלם תמונות <b>שונות</b> — כל תמונה ממקום או פריט אחר. למשל: בהחלפת פחים מצלמים כל פח בנפרד, ברב מרחב מצלמים כמה אזורים שונים במתקן. המשימה נחשבת כבוצעה רק אחרי שצולמו כל התמונות.</div>`}
     ${phaseTasks.length === 0
       ? html`<div class="empty"><p>אין משימות לשלב זה</p></div>`
@@ -159,7 +169,7 @@ export function ZoneTasks({ profile, zoneId }) {
           const c = compFor(t.id);
           const lockedByOther = !!c && c.completed_by !== profile.email && !mgr;
           const recent = !mgr && c?.status !== "done" && recentDone(t.id, c?.id);
-          const hourLock = recent ? `✓ בוצעה ב-${formatTime(recent.updated_at)}${recent.completed_by !== profile.email ? " ע״י עובד אחר" : ""} · אפשר לבצע שוב אחרי ${formatTime(new Date(new Date(recent.updated_at).getTime() + gapMin * 60000).toISOString())}` : null;
+          const hourLock = stationMsg && c?.status !== "done" ? stationMsg : recent ? `⏱️ ✓ בוצעה ב-${formatTime(recent.updated_at)}${recent.completed_by !== profile.email ? " ע״י עובד אחר" : ""} · אפשר לבצע שוב אחרי ${formatTime(new Date(new Date(recent.updated_at).getTime() + gapMin * 60000).toISOString())}` : null;
           return html`<${TaskItem} key=${t.id + activePhase} task=${t} completion=${c} lockedByOther=${lockedByOther} hourLock=${hourLock} paused=${isPaused(profile)} who=${profile.full_name || profile.email} onUpdate=${(u) => update(t, u)} />`;
         })}
   </div>`;
@@ -245,7 +255,7 @@ function TaskItem({ task, completion, lockedByOther, hourLock, paused, who, onUp
       : lockedByOther
       ? html`<p class="small muted" style="margin-top:8px">🔒 סומן ע״י עובד אחר</p>`
       : hourLock
-      ? html`<p class="small muted" style="margin-top:8px">⏱️ ${hourLock}</p>`
+      ? html`<p class="small muted" style="margin-top:8px">${hourLock}</p>`
       : html`<div class="row gap wrap" style="margin-top:8px">
           ${task.requires_photo
             ? html`<label class=${"btn sm ok" + (busy ? " busy" : "")}>${busy ? "מעלה…" : need > 1 ? `📷 צלם ${Math.min(pending.length + 1, need)} מתוך ${need}` : "📷 בוצע — צלם"}<input type="file" accept="image/*" capture="environment" hidden disabled=${busy} onChange=${(e) => uploadPhoto(e.target)} /></label>`

@@ -328,3 +328,13 @@ export async function stampPhoto(file, label, max = 1600) {
 export function NoAccess() {
   return html`<div class="empty"><p class="big">אין הרשאה</p><p class="muted">העמוד הזה מיועד למנהלים</p></div>`;
 }
+
+// work stations inside a shift (per place). Stored in the schedule as `${day}_st_${group}_${station}` → list of emails
+export const STATIONS = [
+  { key: "bar", label: "בר", icon: "🍹" },
+  { key: "reception", label: "קבלה", icon: "🛎️" },
+  { key: "arcade", label: "משחקייה", icon: "🕹️" },
+  { key: "order", label: "סדר", icon: "🧹" },
+];
+export const stationKey = (dayKey, group, st) => `${dayKey}_st_${group}_${st}`;
+export const stationLabel = (k) => STATIONS.find((s) => s.key === k)?.label || k;

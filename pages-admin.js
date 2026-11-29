@@ -254,7 +254,7 @@ function CompletionsBoard({ date, cats = CATEGORIES, canReview = false, me = "" 
     const dayKey = DAYS[dayIdx].key;
     const onShift = {};
     for (const [k, list] of Object.entries(sched?.schedule || {})) {
-      if (!k.startsWith(dayKey + "_")) continue;
+      if (!k.startsWith(dayKey + "_") || k.startsWith(dayKey + "_st_")) continue;
       for (const who of list || []) (onShift[String(who).toLowerCase()] ||= []).push(k.slice(dayKey.length + 1));
     }
     return { zones, tasks, comps, names, dayKey, onShift, hasSchedule: !!sched };
