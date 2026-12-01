@@ -144,8 +144,8 @@ export const WEEKDAY_MORNINGS = ["sunday", "monday", "tuesday", "wednesday", "th
 const DAY_INDEX = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 };
 export const dateOfSlot = (week, key) => addDaysKey(week, DAY_INDEX[key.split("_")[0]]);
 export async function loadWeekSettings(week) {
-  const { data } = await sb.from("week_settings").select("open_slots,closed_slots").eq("week_start", week).maybeSingle();
-  return { open_slots: data?.open_slots || [], closed_slots: data?.closed_slots || [] };
+  const { data } = await sb.from("week_settings").select("open_slots,closed_slots,min_evenings,note").eq("week_start", week).maybeSingle();
+  return { open_slots: data?.open_slots || [], closed_slots: data?.closed_slots || [], min_evenings: data?.min_evenings || 0, note: data?.note || "" };
 }
 // state of a weekday morning: { open, auto (holiday name or null), manual: "open" | "closed" | null }
 export function morningState(week, key, settings) {
@@ -338,3 +338,5 @@ export const STATIONS = [
 ];
 export const stationKey = (dayKey, group, st) => `${dayKey}_st_${group}_${st}`;
 export const stationLabel = (k) => STATIONS.find((s) => s.key === k)?.label || k;
+// evening shifts of a week (Sun–Thu evenings + Saturday night) — used by special weeks that require a minimum
+export const EVENING_SLOTS = ["sunday_evening", "monday_evening", "tuesday_evening", "wednesday_evening", "thursday_evening", "saturday_night"];

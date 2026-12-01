@@ -3,7 +3,7 @@ import {
   html, useState, useEffect, useRef, sb, q, toast, Spinner, ErrorBox, useLoad, isManagerRole, NoAccess, WeekToggle, isPaused, LAUNCH_LABEL,
   DAYS, DAY_SHIFTS, SHIFT_LABELS, SHIFT_HOURS, ALL_SLOTS, currentWeekSunday, nextWeekSunday, formatWeekRange,
   dayOfWeekIL, addDaysKey, formatShort, formatDateTime, WEEKDAY_MORNINGS, slotChecker, loadWeekSettings, morningState, EXTRA_ROLES, holidayFor, Modal,
-  STATIONS, stationKey, stationLabel,
+  STATIONS, stationKey, stationLabel, EVENING_SLOTS,
 } from "./lib.js";
 
 const MIN_SHIFTS = 3;
@@ -30,7 +30,7 @@ function ShiftRequestForm({ profile }) {
   const [busy, setBusy] = useState(false);
   const [justSubmitted, setJustSubmitted] = useState(false);
 
-  const [settings, setSettings] = useState({ open_slots: [], closed_slots: [] });
+  const [settings, setSettings] = useState({ open_slots: [], closed_slots: [], min_evenings: 0, note: "" });
   // Friday rule: after N weeks in a row without a Friday shift, this week must include Friday
   const [friday, setFriday] = useState({});
   const { loading, error, data: existing, reload, setData } = useLoad(async () => {
@@ -60,10 +60,14 @@ function ShiftRequestForm({ profile }) {
   // the shift manager (Michal) is the only one who may submit without a weekend shift
   const weekendFree = isManagerRole(profile.role);
   const hasWeekend = weekendFree || WEEKEND_SLOTS.some((k) => avail[k] && isOpen(k));
+  // special weeks (Hanukkah…): a minimum number of evenings; managers and the regular morning worker are exempt
+  const minEvenings = weekendFree || profile.morning_allowed ? 0 : settings.min_evenings || 0;
+  const evCount = EVENING_SLOTS.filter((k) => avail[k] && isOpen(k)).length;
 
   const submit = async () => {
     if (count < MIN_SHIFTS) return toast(`יש לבחור לפחות ${MIN_SHIFTS} משמרות (בחרת ${count})`, "bad");
     if (!hasWeekend) return toast("חובה לבחור לפחות משמרת אחת בסופ״ש — חמישי, שישי או מוצ״ש", "bad");
+    if (evCount < minEvenings) return toast(`בשבוע הזה חובה להגיש לפחות ${minEvenings} ערבים (בחרת ${evCount})`, "bad");
     if (friday.status === "required" && !avail.friday_morning) return toast(`השבוע חובה לבחור משמרת שישי — לא הגשת שישי ב-${friday.weeks_without} השבועות האחרונים`, "bad");
     setBusy(true);
     const row = {
@@ -127,6 +131,9 @@ function ShiftRequestForm({ profile }) {
       <p class="small">לא הגשת משמרת שישי ב-${friday.weeks_without} השבועות האחרונים. כל עובד מחויב למשמרת שישי אחת לפחות כל ${friday.limit} שבועות — בלי שישי לא ניתן להגיש.</p></div>`}
     ${!locked && friday.status === "warn" && html`<div class="note warn"><b>📅 שים לב — משמרת שישי</b>
       <p class="small">כל עובד מחויב למשמרת שישי אחת לפחות כל ${friday.limit} שבועות. ${friday.limit - 1 === 1 ? "בשבוע שעבר" : `ב-${friday.limit - 1} השבועות האחרונים`} לא הגשת שישי — אם גם השבוע לא תגיש שישי, <b>בשבוע הבא תהיה חייב</b>.</p></div>`}
+    ${settings.note && html`<div class="note ok">${settings.note}</div>`}
+    ${!locked && minEvenings > 0 && html`<div class=${"note " + (evCount >= minEvenings ? "ok" : "bad")}><b>🌙 השבוע חובה להגיש לפחות ${minEvenings} ערבים</b>
+      <p class="small">ערב = משמרת ערב בראשון–חמישי או מוצ״ש. בחרת ${evCount} מתוך ${minEvenings}${evCount >= minEvenings ? " ✓" : " — בלי זה לא ניתן להגיש"}.</p></div>`}
     ${openMornings.length > 0 && html`<div class="note ok">☀️ השבוע אפשר להגיש גם משמרות בוקר${holidayNames.length ? ` (${holidayNames.join(", ")})` : ""}</div>`}
     ${DAYS.map((d, i) => {
       const shifts = DAY_SHIFTS[d.key].filter((s) => isOpen(`${d.key}_${s}`));
@@ -170,12 +177,17 @@ function ShiftRequestForm({ profile }) {
 // ================= everyone: published schedule =================
 export function PublishedSchedule({ profile }) {
   const [week, setWeek] = useState(currentWeekSunday());
+  const [weekNote, setWeekNote] = useState("");
   const [names, setNames] = useState({});
   useEffect(() => {
     sb.from("profiles").select("email,full_name").then(({ data }) => data && setNames(Object.fromEntries(data.map((p) => [p.email, p.full_name || p.email]))));
   }, []);
   const { loading, error, data, reload } = useLoad(async () => {
-    const row = await q(sb.from("published_schedules").select("*").eq("week_start", week).eq("is_published", true).maybeSingle());
+    const [row, ws] = await Promise.all([
+      q(sb.from("published_schedules").select("*").eq("week_start", week).eq("is_published", true).maybeSingle()),
+      loadWeekSettings(week),
+    ]);
+    setWeekNote(ws.note || "");
     return row?.schedule || null;
   }, [week]);
 
@@ -212,6 +224,7 @@ export function PublishedSchedule({ profile }) {
 
   return html`<div class="stack">
     <div class="row between wrap gap"><h2>סידור עבודה</h2><${WeekToggle} value=${week} onChange=${setWeek} /></div>
+    ${weekNote && html`<div class="note ok">${weekNote}</div>`}
     ${loading ? html`<${Spinner} />` : error ? html`<${ErrorBox} error=${error} retry=${reload} />`
       : !data ? html`<div class="empty"><p class="huge">📅</p><p>הסידור לשבוע זה טרם פורסם</p><p class="small muted">כשהמנהלת תפרסם את הסידור הוא יופיע כאן</p></div>`
       : html`
@@ -266,7 +279,7 @@ export function PublishedSchedule({ profile }) {
 export function ShiftManager({ profile }) {
   const [week, setWeek] = useState(nextWeekSunday());
   const [open, setOpen] = useState({});
-  const [settings, setSettings] = useState({ open_slots: [], closed_slots: [] });
+  const [settings, setSettings] = useState({ open_slots: [], closed_slots: [], min_evenings: 0, note: "" });
   const { loading, error, data: subs, reload, setData } = useLoad(async () => {
     const [rows, ws] = await Promise.all([
       q(sb.from("shift_submissions").select("*").eq("week_start", week).order("employee_name")),
@@ -349,7 +362,7 @@ function MorningsPanel({ week, settings, onChange }) {
     setBusy(true);
     try {
       await q(sb.from("week_settings").upsert({ week_start: week, ...next, updated_at: new Date().toISOString() }, { onConflict: "week_start" }));
-      onChange(next);
+      onChange({ ...settings, ...next });
       toast(wantOpen ? "משמרת הבוקר נפתחה להגשה" : "משמרת הבוקר נסגרה להגשה");
     } catch (e) {
       toast("השמירה נכשלה: " + e.message, "bad");
@@ -503,6 +516,7 @@ export function ScheduleEditor({ profile }) {
     </div>
     ${isPub && html`<div class="row between small"><span class="muted">העובדים רואים את הסידור. שמירה מעדכנת אותם מיד.</span>
       <button class="link small" disabled=${saving} onClick=${() => persist(false)}>הסתר מהעובדים</button></div>`}
+    ${data.settings?.note && html`<div class="note ok">${data.settings.note}${data.settings.min_evenings ? ` · חובת הגשה: לפחות ${data.settings.min_evenings} ערבים לעובד` : ""}</div>`}
     ${subs.length === 0 && html`<div class="note warn">⚠️ אין הגשות לשבוע זה — ניתן לשבץ עובדים ידנית.</div>`}
 
     <p class="small muted">👆 לחצו על עובד כדי לבחור איפה לשבץ אותו — באולינג או וולטר פארק, בוקר או ערב — ואז באיזו עמדה (בר, קבלה, משחקייה, סדר).</p>
