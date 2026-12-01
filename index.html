@@ -72,6 +72,20 @@
       }, true);
       setTimeout(recover, 20000);
     })();
+    // forced refresh after every update: version.json changes with each release; a device that hasn't seen the new
+    // version downloads every app file fresh (bypassing the phone's cache) and reloads once
+    (function () {
+      var FILES = ["./", "index.html", "app.js", "lib.js", "config.js", "install.js", "pages-tasks.js", "pages-shifts.js", "pages-admin.js", "style.css", "sw.js", "manifest.webmanifest"];
+      fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+        var cur = null; try { cur = localStorage.getItem("sf-ver"); } catch (e) {}
+        if (!j || !j.v || cur === j.v) return;
+        try { localStorage.setItem("sf-ver", j.v); } catch (e) {}
+        var jobs = FILES.map(function (f) { return fetch(f, { cache: "reload" }).catch(function () {}); });
+        if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }).catch(function () {}));
+        if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (x) { return x.update(); })); }).catch(function () {}));
+        Promise.all(jobs).then(function () { location.reload(); });
+      }).catch(function () {});
+    })();
   </script>
   <div id="app"><div class="center pad"><div class="spinner"></div></div></div>
   <noscript>צריך להפעיל JavaScript כדי להשתמש באפליקציה.</noscript>
