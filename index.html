@@ -39,10 +39,38 @@
     (function () {
       var el = document.getElementById("splash"), t0 = Date.now(), seen = false;
       try { seen = sessionStorage.getItem("sf-splash") === "1"; sessionStorage.setItem("sf-splash", "1"); } catch (e) {}
-      if (seen) { el.remove(); window.__sfReady = function () {}; return; }
+      if (seen) { el.remove(); window.__sfReady = function () { window.__sfBooted = true; }; return; }
       var done = function () { if (!el.isConnected) return; el.classList.add("out"); setTimeout(function () { el.remove(); }, 500); };
-      window.__sfReady = function () { setTimeout(done, Math.max(0, 1400 - (Date.now() - t0))); };
+      window.__sfReady = function () { window.__sfBooted = true; setTimeout(done, Math.max(0, 1400 - (Date.now() - t0))); };
       setTimeout(done, 5000); // never block the app
+    })();
+    // self-heal: if the app did not start (e.g. the phone kept an old copy of some files right after an update),
+    // fetch every file fresh from the server and reload — once; if it still fails, show a "try again" button
+    (function () {
+      var FILES = ["app.js", "lib.js", "config.js", "install.js", "pages-tasks.js", "pages-shifts.js", "pages-admin.js", "style.css", "sw.js"];
+      var fixing = false;
+      function show(msg, btn) {
+        var app = document.getElementById("app"); if (!app) return;
+        var sp = document.getElementById("splash"); if (sp) sp.remove();
+        app.innerHTML = '<div class="center pad" style="text-align:center"><p style="font-size:40px">🔄</p><p><b>' + msg + '</b></p>' +
+          (btn ? '<button class="btn primary" onclick="location.reload()">נסה שוב</button>' : '<div class="spinner"></div>') + "</div>";
+      }
+      function recover() {
+        if (window.__sfBooted || fixing) return;
+        fixing = true;
+        var last = 0; try { last = Number(sessionStorage.getItem("sf-recover") || 0); } catch (e) {}
+        if (Date.now() - last < 120000) { show("האפליקציה לא נטענה. בדקו חיבור לאינטרנט ונסו שוב", true); return; }
+        try { sessionStorage.setItem("sf-recover", String(Date.now())); } catch (e) {}
+        show("מעדכן לגרסה החדשה…", false);
+        var jobs = FILES.map(function (f) { return fetch(f, { cache: "reload" }).catch(function () {}); });
+        if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }).catch(function () {}));
+        Promise.all(jobs).then(function () { location.reload(); });
+      }
+      window.addEventListener("error", function (e) {
+        var m = String((e && e.message) || "");
+        if (/export|import|module|Unexpected token|is not defined/i.test(m)) setTimeout(recover, 300);
+      }, true);
+      setTimeout(recover, 20000);
     })();
   </script>
   <div id="app"><div class="center pad"><div class="spinner"></div></div></div>
