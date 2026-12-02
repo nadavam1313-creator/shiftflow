@@ -200,6 +200,9 @@ export function PublishedSchedule({ profile }) {
   const SHIFT_ICON = { morning: "☀️", evening: "🌙", night: "🌙" };
   const BOWLING_ROWS = (dayKey) => [...DAY_SHIFTS[dayKey].map((s) => [s, SHIFT_LABELS[s]]), ["kitchen", "מטבח"], ["closing", "סגירה"]];
   const listOf = (dayKey, k) => uniq(data?.[`${dayKey}_${k}`] || []);
+  // must be defined before "mine" is built below (it calls myStations)
+  const stationsIn = (dayKey, g) => STATIONS.map((st) => [st, uniq(data?.[stationKey(dayKey, g, st.key)] || [])]).filter(([, l]) => l.length);
+  const myStations = (dayKey, g) => STATIONS.filter((st) => (data?.[stationKey(dayKey, g, st.key)] || []).some(isMe)).map((st) => "🎯 " + st.label);
   const mine = [];
   if (data) DAYS.forEach((d, i) => {
     BOWLING_ROWS(d.key).forEach(([k, l]) => { if ((data[`${d.key}_${k}`] || []).some(isMe)) mine.push({ day: d.label, date: formatShort(addDaysKey(week, i)), place: "באולינג", what: [l, ...myStations(d.key, "bowling")].join(" · ") }); });
@@ -207,8 +210,6 @@ export function PublishedSchedule({ profile }) {
       if ((data[`${d.key}_${k}`] || []).some(isMe)) mine.push({ day: d.label, date: formatShort(addDaysKey(week, i)), place: "וולטר פארק", what: [l, ...myStations(d.key, "walter")].filter(Boolean).join(" · ") });
     });
   });
-  const stationsIn = (dayKey, g) => STATIONS.map((st) => [st, uniq(data?.[stationKey(dayKey, g, st.key)] || [])]).filter(([, l]) => l.length);
-  const myStations = (dayKey, g) => STATIONS.filter((st) => (data?.[stationKey(dayKey, g, st.key)] || []).some(isMe)).map((st) => "🎯 " + st.label);
   const StationsRow = ({ dayKey, g }) => {
     const sts = stationsIn(dayKey, g);
     if (!sts.length) return null;
