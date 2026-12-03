@@ -394,20 +394,24 @@ export function ScheduleEditor({ profile }) {
   const [manual, setManual] = useState("");
   const inputRef = useRef(null);
   const [placing, setPlacing] = useState(null); // { i: day index, who } — the "where to place" window
+  const [verbalEdit, setVerbalEdit] = useState(null); // { email, avail, note } — availability a manager enters for an employee ("בע״פ")
+  const [verbalBusy, setVerbalBusy] = useState(false);
 
   const { loading, error, data, reload, setData } = useLoad(async () => {
-    const [subs, pub, people, settings] = await Promise.all([
+    const [subs, pub, people, settings, verbal] = await Promise.all([
       q(sb.from("shift_submissions").select("*").eq("week_start", week)),
       q(sb.from("published_schedules").select("*").eq("week_start", week).maybeSingle()),
       q(sb.from("profiles").select("full_name,email,role").neq("role", "pending").order("full_name")),
       loadWeekSettings(week),
+      // managers only: availability entered on the employee's behalf (no submission rules, employees never see it)
+      sb.from("manager_availability").select("*").eq("week_start", week).then((r) => r.data || [], () => []),
     ]);
-    return { subs, pub, people, settings };
+    return { subs, pub, people, settings, verbal };
   }, [week]);
 
   useEffect(() => {
     if (data) { setSchedule(data.pub?.schedule || {}); setDirty(false); }
-  }, [data]);
+  }, [data?.pub, week, loading]);
   // warn before leaving with unsaved changes
   useEffect(() => {
     window.__sfDirty = dirty;
@@ -451,7 +455,45 @@ export function ScheduleEditor({ profile }) {
 
   if (loading) return html`<${Spinner} />`;
   if (error) return html`<${ErrorBox} error=${error} retry=${reload} />`;
-  const { subs, pub, people } = data;
+  const { pub, people } = data;
+  const verbal = data.verbal || [];
+  const truthy = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v));
+  // employees' own submissions + what the manager added for them by word of mouth (marked 🗣️)
+  const subs = [
+    ...data.subs.map((x) => {
+      const v = verbal.find((y) => y.employee_email === x.employee_email);
+      return v ? { ...x, availability: { ...truthy(x.availability), ...truthy(v.availability) }, verbalSlots: truthy(v.availability), verbalNote: v.note } : x;
+    }),
+    ...verbal.filter((v) => !data.subs.some((x) => x.employee_email === v.employee_email))
+      .map((v) => ({ employee_email: v.employee_email, employee_name: v.employee_name, availability: truthy(v.availability), slot_notes: {}, verbalSlots: truthy(v.availability), verbalNote: v.note, verbalOnly: true })),
+  ];
+  const saveVerbal = async (del) => {
+    const { email, avail, note } = verbalEdit;
+    if (!email) return toast("בחרו עובד", "bad");
+    setVerbalBusy(true);
+    try {
+      if (del || !Object.values(avail).some(Boolean)) {
+        await q(sb.from("manager_availability").delete().eq("week_start", week).eq("employee_email", email));
+        setData((d) => ({ ...d, verbal: (d.verbal || []).filter((v) => v.employee_email !== email) }));
+        toast("הזמינות בע״פ נמחקה");
+      } else {
+        const row = { week_start: week, employee_email: email, employee_name: byEmail[email] || email, availability: truthy(avail), note: note || null,
+          updated_by: profile.full_name || profile.email, updated_at: new Date().toISOString() };
+        const saved = await q(sb.from("manager_availability").upsert(row, { onConflict: "week_start,employee_email" }).select().single());
+        setData((d) => ({ ...d, verbal: [...(d.verbal || []).filter((v) => v.employee_email !== email), saved] }));
+        toast("✅ הזמינות נשמרה — מופיעה בסידור עם 🗣️");
+      }
+      setVerbalEdit(null);
+    } catch (e) {
+      toast("השמירה נכשלה: " + e.message, "bad");
+    } finally {
+      setVerbalBusy(false);
+    }
+  };
+  const openVerbal = (email) => {
+    const v = verbal.find((x) => x.employee_email === email);
+    setVerbalEdit({ email: email || "", avail: { ...(v?.availability || {}) }, note: v?.note || "" });
+  };
   const isPub = !!pub?.is_published;
   const byEmail = Object.fromEntries(people.map((p) => [p.email, p.full_name || p.email]));
   const byName = Object.fromEntries(people.map((p) => [(p.full_name || "").trim(), p.email]));
@@ -519,6 +561,13 @@ export function ScheduleEditor({ profile }) {
       <button class="link small" disabled=${saving} onClick=${() => persist(false)}>הסתר מהעובדים</button></div>`}
     ${data.settings?.note && html`<div class="note ok">${data.settings.note}${data.settings.min_evenings ? ` · חובת הגשה: לפחות ${data.settings.min_evenings} ערבים לעובד` : ""}</div>`}
     ${subs.length === 0 && html`<div class="note warn">⚠️ אין הגשות לשבוע זה — ניתן לשבץ עובדים ידנית.</div>`}
+    <div class="card verbal-card">
+      <div class="row between wrap gap"><div><b>🗣️ זמינות בע״פ</b>
+        <p class="small muted">עובד אמר לכם מתי הוא יכול? הוסיפו כאן — בלי חוקי ההגשה. רק מנהלים רואים את זה.</p></div>
+        <button class="btn sm primary" onClick=${() => openVerbal("")}>+ הוספה</button></div>
+      ${verbal.length > 0 && html`<div class="chips mt">${verbal.map((v) => html`<button class="chip verbal" onClick=${() => openVerbal(v.employee_email)}>
+        🗣️ ${label(v.employee_email)} · ${Object.values(v.availability || {}).filter(Boolean).length} משמרות ✎</button>`)}</div>`}
+    </div>
 
     <p class="small muted">👆 לחצו על עובד כדי לבחור איפה לשבץ אותו — באולינג או וולטר פארק, בוקר או ערב — ואז באיזו עמדה (בר, קבלה, משחקייה, סדר).</p>
     ${DAYS.map((d, i) => {
@@ -542,8 +591,9 @@ export function ScheduleEditor({ profile }) {
             const pm = DAY_SHIFTS[d.key].some((sh) => sh !== "morning" && sub?.availability?.[`${d.key}_${sh}`]);
             const note = DAY_SHIFTS[d.key].map((sh) => sub?.slot_notes?.[`${d.key}_${sh}`]).filter(Boolean)[0];
             const pls = placesOf(who);
-            return html`<button class=${"ed-person " + (pls.length ? "placed" : "")} onClick=${() => setPlacing({ i, who })}>
-              <span class="ed-name">${label(who)}${note ? " 💬" : ""}</span>
+            const said = DAY_SHIFTS[d.key].some((sh) => sub?.verbalSlots?.[`${d.key}_${sh}`]);
+            return html`<button class=${"ed-person " + (pls.length ? "placed" : "") + (said ? " verbal" : "")} onClick=${() => setPlacing({ i, who })}>
+              <span class="ed-name">${said ? "🗣️ " : ""}${label(who)}${note ? " 💬" : ""}</span>
               <small>${pls.length ? [...pls.map((pl) => pl.short), ...stationsOf(who)].join(" · ") : [am && "☀️ בוקר", pm && "🌙 ערב"].filter(Boolean).join(" ") || "לא הגיש"}</small>
             </button>`;
           })}
@@ -570,6 +620,29 @@ export function ScheduleEditor({ profile }) {
       </div>`;
     })}
 
+    ${verbalEdit && html`<${Modal} title="🗣️ זמינות בע״פ" onClose=${() => setVerbalEdit(null)}>
+      <p class="small muted">שבוע ${formatWeekRange(week)} · מה העובד אמר שהוא יכול. בלי מינימום משמרות, סופ״ש או שישי. העובד לא רואה את זה.</p>
+      <label>עובד
+        <select value=${verbalEdit.email} onChange=${(e) => { const em = e.target.value; const v = verbal.find((x) => x.employee_email === em); setVerbalEdit({ email: em, avail: { ...(v?.availability || {}) }, note: v?.note || "" }); }}>
+          <option value="">בחרו עובד…</option>
+          ${people.filter((p) => !isManagerRole(p.role)).map((p) => html`<option value=${p.email}>${p.full_name || p.email}${subs.some((x) => x.employee_email === p.email && !x.verbalOnly) ? " (הגיש)" : ""}</option>`)}
+        </select></label>
+      ${verbalEdit.email && html`<div class="stack-sm mt">
+        ${DAYS.map((d, i) => html`<div class="verbal-day"><b class="small">${d.label} <span class="muted">${formatShort(addDaysKey(week, i))}</span></b>
+          <div class="row gap wrap">${DAY_SHIFTS[d.key].map((sh) => {
+            const k = `${d.key}_${sh}`;
+            const on = !!verbalEdit.avail[k];
+            const own = data.subs.find((x) => x.employee_email === verbalEdit.email)?.availability?.[k];
+            return html`<button class=${"station-opt " + (on ? "on" : "")} onClick=${() => setVerbalEdit((v) => ({ ...v, avail: { ...v.avail, [k]: !on } }))}>
+              ${on ? "✓ " : ""}${SHIFT_LABELS[sh]}${own ? " · הגיש" : ""}</button>`;
+          })}</div></div>`)}
+        <label>הערה (לא חובה)<input value=${verbalEdit.note} placeholder="למשל: יכול רק עד 21:00" onInput=${(e) => setVerbalEdit((v) => ({ ...v, note: e.target.value }))} /></label>
+        <div class="row gap">
+          <button class="btn primary grow" disabled=${verbalBusy} onClick=${() => saveVerbal(false)}>${verbalBusy ? "שומר…" : "שמירה"}</button>
+          ${verbal.some((x) => x.employee_email === verbalEdit.email) && html`<button class="btn" disabled=${verbalBusy} onClick=${() => saveVerbal(true)}>מחיקה</button>`}
+        </div>
+      </div>`}
+    <//>`}
     ${placing && (() => {
       const d = DAYS[placing.i];
       const who = placing.who;
@@ -577,7 +650,8 @@ export function ScheduleEditor({ profile }) {
       const notes = DAY_SHIFTS[d.key].map((sh) => sub?.slot_notes?.[`${d.key}_${sh}`] && `${SHIFT_LABELS[sh]}: ${sub.slot_notes[`${d.key}_${sh}`]}`).filter(Boolean);
       const availFor = (pl) => pl.shift && sub?.availability?.[`${d.key}_${pl.shift}`];
       return html`<${Modal} title=${`איפה לשבץ את ${label(who)}?`} onClose=${() => setPlacing(null)}>
-        <p class="muted small">${d.label} ${formatShort(addDaysKey(week, placing.i))}${sub ? "" : " · לא הגיש זמינות"}</p>
+        <p class="muted small">${d.label} ${formatShort(addDaysKey(week, placing.i))}${sub ? (sub.verbalOnly ? " · 🗣️ זמינות בע״פ" : "") : " · לא הגיש זמינות"}</p>
+        ${sub?.verbalNote && html`<p class="note-line small">🗣️ ${sub.verbalNote}</p>`}
         ${notes.map((n) => html`<p class="note-line small">💬 ${n}</p>`)}
         ${[["bowling", "🎳 באולינג"], ["walter", "🐙 וולטר פארק"]].map(([g, title]) => html`<div class=${"place-pick " + g}>
           <b>${title}</b>

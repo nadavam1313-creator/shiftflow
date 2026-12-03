@@ -383,3 +383,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--black-2); box-sh
 .ed-stations { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); }
 .sched-stations { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(0,0,0,.12); }
 .sched-stations .me-name { font-weight: 800; text-decoration: underline; }
+
+/* availability added by a manager by word of mouth */
+.verbal-card { border: 1px dashed #c9a227; background: #fffbea; }
+.chip.verbal { background: #fff3c4; border: 1px solid #e2c35a; color: #5c4400; cursor: pointer; }
+.ed-person.verbal { box-shadow: inset 0 0 0 2px #e2c35a; }
+.verbal-day { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
