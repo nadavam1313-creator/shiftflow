@@ -404,7 +404,7 @@ export function ScheduleEditor({ profile }) {
       q(sb.from("profiles").select("full_name,email,role").neq("role", "pending").order("full_name")),
       loadWeekSettings(week),
       // managers only: availability entered on the employee's behalf (no submission rules, employees never see it)
-      sb.from("manager_availability").select("*").eq("week_start", week).then((r) => r.data || [], () => []),
+      sb.from("manager_availability").select("*").eq("week_start", week).then((r) => (r.error ? null : r.data || []), () => null),
     ]);
     return { subs, pub, people, settings, verbal };
   }, [week]);
@@ -456,6 +456,7 @@ export function ScheduleEditor({ profile }) {
   if (loading) return html`<${Spinner} />`;
   if (error) return html`<${ErrorBox} error=${error} retry=${reload} />`;
   const { pub, people } = data;
+  const verbalReady = data.verbal !== null; // false until the database table exists
   const verbal = data.verbal || [];
   const truthy = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v));
   // employees' own submissions + what the manager added for them by word of mouth (marked 🗣️)
@@ -564,7 +565,7 @@ export function ScheduleEditor({ profile }) {
     <div class="card verbal-card">
       <div class="row between wrap gap"><div><b>🗣️ זמינות בע״פ</b>
         <p class="small muted">עובד אמר לכם מתי הוא יכול? הוסיפו כאן — בלי חוקי ההגשה. רק מנהלים רואים את זה.</p></div>
-        <button class="btn sm primary" onClick=${() => openVerbal("")}>+ הוספה</button></div>
+        ${verbalReady ? html`<button class="btn sm primary" onClick=${() => openVerbal("")}>+ הוספה</button>` : html`<span class="pill warn">⏳ יופעל בקרוב</span>`}</div>
       ${verbal.length > 0 && html`<div class="chips mt">${verbal.map((v) => html`<button class="chip verbal" onClick=${() => openVerbal(v.employee_email)}>
         🗣️ ${label(v.employee_email)} · ${Object.values(v.availability || {}).filter(Boolean).length} משמרות ✎</button>`)}</div>`}
     </div>
